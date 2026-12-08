@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>淡水河岸群島｜p5.js 多人連線</title>
+
+  <!-- p5.js 3D 繪圖函式庫 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+  <!-- Socket.IO 客戶端（由同源伺服器提供；若改部署於不同網域，可在 sketch.js 指定伺服器網址） -->
+  <script src="/socket.io/socket.io.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body, html {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: #87ceeb;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+
+    #overlay-labels {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      overflow: hidden;
+    }
+
+    .player-tag {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .chat-bubble {
+      background: rgba(255, 255, 255, 0.96);
+      color: #1f2937;
+      padding: 6px 12px;
+      border-radius: 14px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+      border: 2px solid #d97706;
+    }
+
+    .name-badge {
+      background: rgba(15, 23, 42, 0.72);
+      color: #ffffff;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    #setup-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(8px);
+      padding: 16px;
+    }
+
+    .setup-card {
+      background: rgba(255, 255, 255, 0.96);
+      border-radius: 24px;
+      padding: 24px 28px;
+      width: 100%;
+      max-width: 440px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+      color: #1e293b;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .setup-title {
+      font-size: 22px;
+      font-weight: 800;
+      text-align: center;
+      color: #0f172a;
+    }
+
+    .setup-subtitle {
+      font-size: 13px;
+      text-align: center;
+      color: #64748b;
+      margin-top: -10px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .field-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: #334155;
+    }
+
+    #nickname-input, #chat-input, #teacher-key-input {
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 2px solid #cbd5e1;
+      font-size: 14px;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    #nickname-input { width: 100%; font-size: 15px; }
+
+    .color-grid {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 8px;
+    }
+
+    .color-btn {
+      aspect-ratio: 1;
+      border-radius: 50%;
+      border: 3px solid transparent;
+      cursor: pointer;
+      transition: transform 0.15s, border-color 0.15s;
+    }
+
+    .color-btn.active {
+      transform: scale(1.16);
+      border-color: #0f172a;
+    }
+
+    .pet-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .pet-btn {
+      padding: 10px 6px;
+      border-radius: 14px;
+      border: 2px solid #e2e8f0;
+      background: #f8fafc;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #334155;
+    }
+
+    .pet-btn span.emoji { font-size: 24px; }
+
+    .pet-btn.active {
+      border-color: #f59e0b;
+      background: #fef3c7;
+      color: #92400e;
+    }
+
+    #start-btn {
+      padding: 13px;
+      border: none;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #d97706, #b45309);
+      color: white;
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    #hud {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      display: none;
+    }
+
+    .top-bar {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(8px);
+      color: #f8fafc;
+      padding: 10px 14px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      pointer-events: auto;
+      font-size: 13px;
+    }
+
+    .time-switch { display: flex; gap: 6px; }
+
+    .time-btn, .action-btn {
+      padding: 6px 11px;
+      border-radius: 10px;
+      border: none;
+      background: rgba(255, 255, 255, 0.16);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .time-btn.active {
+      background: #f59e0b;
+      color: #0f172a;
+    }
+
+    .action-btn.gold {
+      background: #f59e0b;
+      color: #0f172a;
+    }
+
+    .action-btn.danger {
+      background: #ef4444;
+      color: #fff;
+    }
+
+    .side-stack {
+      position: absolute;
+      top: 84px;
+      right: 16px;
+      width: 280px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: auto;
+    }
+
+    .rank-list {
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+
+    .rank-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 5px 8px;
+      border-radius: 8px;
+    }
+
+    .quiz-controls {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .reset-row {
+      margin-top: 8px;
+      display: flex;
+      gap: 6px;
+    }
+
+    #teacher-key-input {
+      width: 130px;
+      padding: 6px 8px;
+      font-size: 12px;
+      background: rgba(255, 255, 255, 0.95);
+      color: #0f172a;
+    }
+
+    #swim-alert {
+      position: absolute;
+      top: 78px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.85);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 16px;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      min-width: 260px;
+      border: 2px solid #38bdf8;
+    }
+
+    #swim-alert.danger {
+      border-color: #ef4444;
+      background: rgba(127, 29, 29, 0.9);
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: #38bdf8;
+    }
+
+    .chat-box {
+      position: absolute;
+      bottom: 16px;
+      left: 16px;
+      width: 320px;
+      max-width: calc(100vw - 32px);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    #chat-messages {
+      max-height: 150px;
+      overflow-y: auto;
+      background: rgba(15, 23, 42, 0.65);
+      backdrop-filter: blur(6px);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 13px;
+      color: #f1f5f9;
+    }
+
+    .chat-line strong { color: #fcd34d; }
+    .chat-system { color: #7dd3fc; font-style: italic; }
+
+    #chat-input-wrap { display: none; gap: 6px; }
+    #chat-input-wrap.open { display: flex; }
+
+    #chat-input {
+      flex: 1;
+      background: rgba(15, 23, 42, 0.92);
+      color: #fff;
+      border-color: #fbbf24;
+    }
+
+    #chat-send-btn {
+      padding: 0 14px;
+      border-radius: 12px;
+      border: none;
+      background: #fbbf24;
+      color: #0f172a;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    #chat-hint {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.92);
+      background: rgba(15, 23, 42, 0.6);
+      padding: 5px 10px;
+      border-radius: 10px;
+      width: fit-content;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="overlay-labels"></div>
+
+  <div id="setup-modal">
+    <div class="setup-card">
+      <div class="setup-title">淡水河岸群島｜步橋地標漫遊</div>
+      <div class="setup-subtitle">TAMSUI · RIVER ISLANDS — 沿著金色步橋探索五座河岸地標</div>
+
+      <div class="field-group">
+        <label class="field-label" for="nickname-input">玩家暱稱（最多 12 個字）</label>
+        <input id="nickname-input" type="text" maxlength="12" placeholder="輸入你的名字..." value="淡水旅人" />
+      </div>
+
+      <div class="field-group">
+        <label class="field-label">角色編號 / 衣服顏色</label>
+        <div class="color-grid" id="color-grid"></div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label">選擇寵物夥伴（溺水時會開救援船救你！）</label>
+        <div class="pet-grid" id="pet-grid">
+          <button type="button" class="pet-btn active" data-pet="dog"><span class="emoji">🐶</span>小狗</button>
+          <button type="button" class="pet-btn" data-pet="cat"><span class="emoji">🐱</span>小貓</button>
+          <button type="button" class="pet-btn" data-pet="bird"><span class="emoji">🐤</span>小鳥</button>
+          <button type="button" class="pet-btn" data-pet="mouse"><span class="emoji">🐭</span>小老鼠</button>
+        </div>
+      </div>
+
+      <button type="button" id="start-btn">進入河岸群島</button>
+    </div>
+  </div>
+
+  <div id="hud">
+    <div class="top-bar">
+      <div class="glass-panel">
+        <div><strong>操作說明：</strong>WASD / 方向鍵移動、空白鍵跳躍、走金色步橋往返河岸地標、左鍵拖曳旋轉視角</div>
+        <div id="online-status" style="margin-top:4px; color:#86efac;">● 連線中...</div>
+      </div>
+
+      <div class="glass-panel time-switch">
+        <button type="button" class="time-btn active" data-time="morning">☀️ 早上</button>
+        <button type="button" class="time-btn" data-time="dusk">🌇 黃昏</button>
+        <button type="button" class="time-btn" data-time="night">🌙 晚上</button>
+      </div>
+    </div>
+
+    <div class="side-stack">
+      <div class="glass-panel">
+        <div id="explore-progress"><strong>集章進度：0 / 5</strong></div>
+        <div id="quiz-progress" style="margin-top:6px;">答對：0 / 6 ｜ 首答對：0 / 6</div>
+        <div class="quiz-controls">
+          <button type="button" class="action-btn gold" id="btn-answer-normal">+1 答對</button>
+          <button type="button" class="action-btn gold" id="btn-answer-first">+1 首答對</button>
+          <button type="button" class="action-btn" id="btn-all-six">六題全對</button>
+        </div>
+        <div class="reset-row">
+          <input id="teacher-key-input" type="password" placeholder="老師密碼 (reset)" />
+          <button type="button" class="action-btn danger" id="btn-reset-round">開新一局</button>
+        </div>
+      </div>
+
+      <div class="glass-panel">
+        <strong>🏆 即時排行榜</strong>
+        <div class="rank-list" id="rank-list">
+          <div class="rank-row"><span>尚無玩家資料</span><span>-</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="swim-alert">
+      <div id="swim-status-text" style="font-size:13px; font-weight:700;">🌊 游泳中...</div>
+      <div class="progress-track">
+        <div class="progress-fill" id="swim-progress"></div>
+      </div>
+    </div>
+
+    <div class="chat-box">
+      <div id="chat-messages">
+        <div class="chat-line chat-system">歡迎來到淡水河岸群島！沿著金色步橋走訪五座河岸地標吧～</div>
+      </div>
+      <div id="chat-hint">按 <strong>Enter</strong> 鍵開啟聊天室</div>
+      <div id="chat-input-wrap">
+        <input id="chat-input" type="text" maxlength="60" placeholder="輸入訊息後按 Enter 發送..." />
+        <button type="button" id="chat-send-btn">發送</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="sketch.js"></script>
+</body>
+</html>

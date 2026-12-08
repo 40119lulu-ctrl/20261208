@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>森嶼漫步 Cozy Archipelago 3D - p5.js 多人連線</title>
+
+  <!-- p5.js 函式庫 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+
+  <!-- Firebase Compat SDK（選用：填入設定後可啟用跨裝置多人連線） -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body, html {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: #87ceeb;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+
+    /* 2D 浮動標籤層（玩家名稱、頭頂對話泡泡） */
+    #overlay-labels {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      overflow: hidden;
+    }
+
+    .player-tag {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      transition: opacity 0.15s ease;
+    }
+
+    .chat-bubble {
+      background: rgba(255, 255, 255, 0.96);
+      color: #1f2937;
+      padding: 6px 12px;
+      border-radius: 14px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+      max-width: 220px;
+      white-space: normal;
+      word-break: break-word;
+      text-align: center;
+      border: 2px solid #fbbf24;
+      animation: popIn 0.2s ease-out;
+    }
+
+    .name-badge {
+      background: rgba(15, 23, 42, 0.68);
+      color: #ffffff;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      backdrop-filter: blur(4px);
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0.7); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    /* 初始角色與寵物設定面板 */
+    #setup-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(8px);
+      padding: 16px;
+    }
+
+    .setup-card {
+      background: rgba(255, 255, 255, 0.96);
+      border-radius: 24px;
+      padding: 24px 28px;
+      width: 100%;
+      max-width: 440px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+      color: #1e293b;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .setup-title {
+      font-size: 22px;
+      font-weight: 800;
+      text-align: center;
+      color: #0f172a;
+    }
+
+    .setup-subtitle {
+      font-size: 13px;
+      text-align: center;
+      color: #64748b;
+      margin-top: -10px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .field-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: #334155;
+    }
+
+    #nickname-input {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 2px solid #cbd5e1;
+      font-size: 15px;
+      outline: none;
+      transition: border-color 0.2s;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    #nickname-input:focus {
+      border-color: #3b82f6;
+    }
+
+    .color-grid {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 8px;
+    }
+
+    .color-btn {
+      aspect-ratio: 1;
+      border-radius: 50%;
+      border: 3px solid transparent;
+      cursor: pointer;
+      transition: transform 0.15s, border-color 0.15s;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+    }
+
+    .color-btn.active {
+      transform: scale(1.16);
+      border-color: #0f172a;
+    }
+
+    .pet-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .pet-btn {
+      padding: 10px 6px;
+      border-radius: 14px;
+      border: 2px solid #e2e8f0;
+      background: #f8fafc;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #334155;
+      transition: all 0.15s;
+    }
+
+    .pet-btn span.emoji {
+      font-size: 24px;
+    }
+
+    .pet-btn.active {
+      border-color: #f59e0b;
+      background: #fef3c7;
+      color: #92400e;
+      transform: translateY(-2px);
+    }
+
+    #start-btn {
+      margin-top: 4px;
+      padding: 13px;
+      border: none;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: white;
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(16, 185, 129, 0.35);
+      transition: transform 0.15s, filter 0.15s;
+    }
+
+    #start-btn:hover {
+      filter: brightness(1.05);
+      transform: translateY(-1px);
+    }
+
+    /* 遊戲內 HUD */
+    #hud {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      display: none;
+    }
+
+    .top-bar {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.65);
+      backdrop-filter: blur(8px);
+      color: #f8fafc;
+      padding: 10px 14px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      pointer-events: auto;
+      font-size: 13px;
+    }
+
+    .time-switch {
+      display: flex;
+      gap: 6px;
+    }
+
+    .time-btn {
+      padding: 6px 12px;
+      border-radius: 10px;
+      border: none;
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .time-btn.active {
+      background: #f59e0b;
+      color: #0f172a;
+    }
+
+    /* 游泳 / 溺水警告計時條 */
+    #swim-alert {
+      position: absolute;
+      top: 78px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.82);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 16px;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      min-width: 260px;
+      border: 2px solid #38bdf8;
+    }
+
+    #swim-alert.danger {
+      border-color: #ef4444;
+      background: rgba(127, 29, 29, 0.9);
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: #38bdf8;
+      transition: width 0.08s linear;
+    }
+
+    /* 左下角聊天室 */
+    .chat-box {
+      position: absolute;
+      bottom: 16px;
+      left: 16px;
+      width: 320px;
+      max-width: calc(100vw - 32px);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    #chat-messages {
+      max-height: 160px;
+      overflow-y: auto;
+      background: rgba(15, 23, 42, 0.58);
+      backdrop-filter: blur(6px);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 13px;
+      color: #f1f5f9;
+    }
+
+    .chat-line strong {
+      color: #fcd34d;
+    }
+
+    .chat-system {
+      color: #7dd3fc;
+      font-style: italic;
+    }
+
+    #chat-input-wrap {
+      display: none;
+      gap: 6px;
+    }
+
+    #chat-input-wrap.open {
+      display: flex;
+    }
+
+    #chat-input {
+      flex: 1;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 2px solid #fbbf24;
+      background: rgba(15, 23, 42, 0.92);
+      color: #fff;
+      font-size: 14px;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    #chat-send-btn {
+      padding: 0 14px;
+      border-radius: 12px;
+      border: none;
+      background: #fbbf24;
+      color: #0f172a;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    #chat-hint {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.92);
+      background: rgba(15, 23, 42, 0.55);
+      padding: 5px 10px;
+      border-radius: 10px;
+      width: fit-content;
+    }
+  </style>
+</head>
+<body>
+  <!-- p5.js 3D 畫布掛載點 -->
+  <div id="canvas-container"></div>
+
+  <!-- 2D 浮動玩家名字與氣泡對話框 -->
+  <div id="overlay-labels"></div>
+
+  <!-- 初始自訂面板 -->
+  <div id="setup-modal">
+    <div class="setup-card">
+      <div class="setup-title">森嶼漫步 Cozy Archipelago</div>
+      <div class="setup-subtitle">選擇你的造型與專屬救援夥伴，探索五座相連島嶼！</div>
+
+      <div class="field-group">
+        <label class="field-label" for="nickname-input">玩家暱稱</label>
+        <input id="nickname-input" type="text" maxlength="12" placeholder="輸入你的名字..." value="島嶼旅人" />
+      </div>
+
+      <div class="field-group">
+        <label class="field-label">衣服顏色</label>
+        <div class="color-grid" id="color-grid"></div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label">選擇寵物夥伴（溺水時會開船救你！）</label>
+        <div class="pet-grid" id="pet-grid">
+          <button type="button" class="pet-btn active" data-pet="dog"><span class="emoji">🐶</span>小狗</button>
+          <button type="button" class="pet-btn" data-pet="cat"><span class="emoji">🐱</span>小貓</button>
+          <button type="button" class="pet-btn" data-pet="bird"><span class="emoji">🐤</span>小鳥</button>
+          <button type="button" class="pet-btn" data-pet="mouse"><span class="emoji">🐭</span>小老鼠</button>
+        </div>
+      </div>
+
+      <button type="button" id="start-btn">出發探索群島</button>
+    </div>
+  </div>
+
+  <!-- 遊戲內 HUD -->
+  <div id="hud">
+    <div class="top-bar">
+      <div class="glass-panel">
+        <div><strong>操作說明：</strong>WASD / 方向鍵移動、空白鍵跳躍、沿木橋往返五座島嶼、左鍵拖曳旋轉視角</div>
+        <div id="online-status" style="margin-top:4px; color:#86efac;">● 線上玩家：1 人</div>
+      </div>
+
+      <div class="glass-panel time-switch">
+        <button type="button" class="time-btn active" data-time="morning">☀️ 早上</button>
+        <button type="button" class="time-btn" data-time="dusk">🌇 黃昏</button>
+        <button type="button" class="time-btn" data-time="night">🌙 晚上</button>
+      </div>
+    </div>
+
+    <!-- 海裡游泳與溺水警告 -->
+    <div id="swim-alert">
+      <div id="swim-status-text" style="font-size:13px; font-weight:700;">🌊 游泳中...</div>
+      <div class="progress-track">
+        <div class="progress-fill" id="swim-progress"></div>
+      </div>
+    </div>
+
+    <!-- 左下角聊天室 -->
+    <div class="chat-box">
+      <div id="chat-messages">
+        <div class="chat-line chat-system">歡迎來到森嶼群島！沿著木橋探索五座島嶼，按 Enter 與大家聊天吧～</div>
+      </div>
+      <div id="chat-hint">按 <strong>Enter</strong> 鍵開啟聊天室</div>
+      <div id="chat-input-wrap">
+        <input id="chat-input" type="text" maxlength="60" placeholder="輸入訊息後按 Enter 發送..." />
+        <button type="button" id="chat-send-btn">發送</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 載入獨立的 p5.js 主程式 -->
+ <script src="sketch.js"></script>
+</body>
+</html>
